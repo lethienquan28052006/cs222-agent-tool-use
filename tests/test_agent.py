@@ -1,4 +1,31 @@
-from agent import parse_action, execute_action, build_messages
+import os
+from datetime import datetime
+
+from agent import parse_action, execute_action, build_messages, make_run_dir, TeeLogger
+
+
+def test_make_run_dir_creates_parent_and_returns_paths(tmp_path):
+    run_dir, log_path = make_run_dir(str(tmp_path / "runs"), now=datetime(2026, 12, 2, 14, 30, 11))
+    assert run_dir == str(tmp_path / "runs" / "2026-12-02_14-30-11")
+    assert os.path.isdir(run_dir)
+    assert log_path == os.path.join(run_dir, "run.log")
+
+
+def test_make_run_dir_suffixes_on_collision(tmp_path):
+    a, _ = make_run_dir(str(tmp_path / "runs"), now=datetime(2026, 12, 2, 14, 30, 11))
+    b, _ = make_run_dir(str(tmp_path / "runs"), now=datetime(2026, 12, 2, 14, 30, 11))
+    assert a.endswith("2026-12-02_14-30-11")
+    assert b.endswith("2026-12-02_14-30-11-2")
+
+
+def test_tee_logger_writes_file_and_stdout(tmp_path, capsys):
+    log_path = str(tmp_path / "run.log")
+    tee = TeeLogger(log_path)
+    tee.log("hello ")
+    tee.logln("world")
+    tee.close()
+    assert capsys.readouterr().out == "hello world\n"
+    assert open(log_path).read() == "hello world\n"
 
 
 def test_parse_action_extracts_first_bash_action():

@@ -3,6 +3,7 @@ import re
 import subprocess
 import sys
 import warnings
+from datetime import datetime
 
 from dotenv import load_dotenv
 from litellm import completion
@@ -13,6 +14,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
 
 DEFAULT_MODEL = "openai/gpt-4o-mini"
 DEFAULT_TIMEOUT = 30
+RUNS_BASE = "runs"
 
 SYSTEM_PROMPT = (
     "You are a helpful assistant. When you want to run a command, "
@@ -62,6 +64,37 @@ def build_messages(task: str) -> list[dict[str, str]]:
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": task},
     ]
+
+
+def make_run_dir(base: str = RUNS_BASE, now: datetime | None = None) -> tuple[str, str]:
+    """Create runs/<timestamp>/ (with -2, -3 on collision), return (run_dir, log_path)."""
+    stamp = (now or datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
+    run_dir = os.path.join(base, stamp)
+    n = 2
+    while os.path.exists(run_dir):
+        run_dir = os.path.join(base, f"{stamp}-{n}")
+        n += 1
+    os.makedirs(run_dir, exist_ok=True)
+    return run_dir, os.path.join(run_dir, "run.log")
+
+
+class TeeLogger:
+    """Write to stdout and to a log file at the same time."""
+
+    def __init__(self, log_path: str):
+        self.file = open(log_path, "a", encoding="utf-8")
+
+    def log(self, text: str) -> None:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        self.file.write(text)
+        self.file.flush()
+
+    def logln(self, text: str = "") -> None:
+        self.log(text + "\n")
+
+    def close(self) -> None:
+        self.file.close()
 
 
 def main() -> None:
