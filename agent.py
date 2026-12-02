@@ -1,0 +1,96 @@
+import os
+import re
+import subprocess
+import sys
+
+from dotenv import load_dotenv
+from litellm import completion
+
+load_dotenv()
+
+DEFAULT_MODEL = "openai/gpt-4o-mini"
+DEFAULT_TIMEOUT = 30
+
+SYSTEM_PROMPT = (
+    "You are a helpful assistant. When you want to run a command, "
+    "wrap it in ```bash-action\n<command>\n```. "
+    "To finish, run the exit command. "
+    "You are running in the current working directory; use relative or absolute paths."
+)
+
+MALFORMED_OUTPUT_MESSAGE = (
+    "Your output was malformatted. Please include exactly 1 action formatted as "
+    "in the following example:\n\n```bash-action\nls -R\n```"
+)
+
+
+def query_lm(messages: list[dict[str, str]], model: str = DEFAULT_MODEL) -> str:
+    response = completion(model=model, messages=messages)
+    return response.choices[0].message.content
+
+
+def parse_action(lm_output: str) -> str:
+    """Take LM output, return action"""
+    matches = re.findall(r"```bash-action\s*\n(.*?)\n```", lm_output, re.DOTALL)
+    return matches[0].strip() if matches else ""
+
+
+def execute_action(command: str, timeout: int = DEFAULT_TIMEOUT) -> str:
+    """Execute action, return output"""
+    try:
+        result = subprocess.run(
+            command,
+            shell=True,
+            text=True,
+            env=os.environ,
+            encoding="utf-8",
+            errors="replace",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+        )
+        return result.stdout
+    except subprocess.TimeoutExpired:
+        return f"Error: Command timed out after {timeout} seconds."
+
+
+def build_messages(task: str) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": task},
+    ]
+
+
+def main() -> None:
+    task = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else input("Task: ")
+    if not task.strip():
+        print("No task given.")
+        return
+
+    model = os.environ.get("MODEL", DEFAULT_MODEL)
+    print(f"Model: {model}")
+
+    messages = build_messages(task)
+    while True:
+        lm_output = query_lm(messages, model=model)
+        print("\nLM output", lm_output)
+        messages.append({"role": "assistant", "content": lm_output})
+
+        action = parse_action(lm_output)
+        print("Action", action)
+
+        if not action:
+            messages.append({"role": "user", "content": MALFORMED_OUTPUT_MESSAGE})
+            continue
+
+        if action == "exit":
+            print("LM requested to quit - loop ended.")
+            break
+
+        output = execute_action(action)
+        print("Output", output)
+        messages.append({"role": "user", "content": output or "(No output)"})
+
+
+if __name__ == "__main__":
+    main()
