@@ -2,11 +2,14 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 
 from dotenv import load_dotenv
 from litellm import completion
 
 load_dotenv()
+
+warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
 
 DEFAULT_MODEL = "openai/gpt-4o-mini"
 DEFAULT_TIMEOUT = 30
