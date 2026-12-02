@@ -126,5 +126,4 @@ pip install pytest
 pytest
 ```
 
-> Note: this folder is named `cs313-agent-tool-use` on disk (course
-> section), but the published repository is **cs222-agent-tool-use**.
+See [`docs/superpowers/specs/`](docs/superpowers/specs/) for the design notes.
