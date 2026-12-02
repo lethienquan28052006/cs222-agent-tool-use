@@ -40,7 +40,7 @@ def parse_action(lm_output: str) -> str:
     return matches[0].strip() if matches else ""
 
 
-def execute_action(command: str, timeout: int = DEFAULT_TIMEOUT) -> str:
+def execute_action(command: str, cwd: str = RUNS_BASE, timeout: int = DEFAULT_TIMEOUT) -> str:
     """Execute action, return output"""
     try:
         result = subprocess.run(
@@ -50,6 +50,7 @@ def execute_action(command: str, timeout: int = DEFAULT_TIMEOUT) -> str:
             env=os.environ,
             encoding="utf-8",
             errors="replace",
+            cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             timeout=timeout,

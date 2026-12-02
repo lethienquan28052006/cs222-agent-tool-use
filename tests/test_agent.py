@@ -28,6 +28,12 @@ def test_tee_logger_writes_file_and_stdout(tmp_path, capsys):
     assert open(log_path).read() == "hello world\n"
 
 
+def test_execute_action_uses_cwd_and_files_land_there(tmp_path):
+    out = execute_action("pwd && echo hi > made.txt", cwd=str(tmp_path))
+    assert str(tmp_path) in out
+    assert (tmp_path / "made.txt").read_text().strip() == "hi"
+
+
 def test_parse_action_extracts_first_bash_action():
     out = "I'll list files.\n\n```bash-action\nls -la\n```\n"
     assert parse_action(out) == "ls -la"
@@ -46,16 +52,19 @@ def test_parse_action_empty_block_returns_empty():
     assert parse_action("```bash-action\n\n```") == ""
 
 
-def test_execute_action_captures_stdout():
-    assert execute_action("echo hello").strip() == "hello"
+def test_execute_action_captures_stdout(tmp_path):
+    assert execute_action("echo hello", cwd=str(tmp_path)).strip() == "hello"
 
 
-def test_execute_action_merges_stderr():
-    assert "boom" in execute_action("echo boom 1>&2")
+def test_execute_action_merges_stderr(tmp_path):
+    assert "boom" in execute_action("echo boom 1>&2", cwd=str(tmp_path))
 
 
-def test_execute_action_times_out():
-    assert execute_action("sleep 2", timeout=1) == "Error: Command timed out after 1 seconds."
+def test_execute_action_times_out(tmp_path):
+    assert (
+        execute_action("sleep 2", cwd=str(tmp_path), timeout=1)
+        == "Error: Command timed out after 1 seconds."
+    )
 
 
 def test_build_messages_has_system_then_user():
