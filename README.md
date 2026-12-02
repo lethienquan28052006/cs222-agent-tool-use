@@ -68,8 +68,8 @@ runs/2026-12-02_20-54-13/
 
 The agent's bash commands run **inside that directory**, so files it
 creates never land in the repo. The flip side: it cannot see or edit the
-repo's own code — it only sees the run directory. You are already running
-from inside it; no `mkdir demo` needed.
+repo's own code — it only sees the run directory. `runs/` is always
+created next to `agent.py`, whichever directory you launch it from.
 
 ### Configuration (`.env`)
 
@@ -99,7 +99,7 @@ remind them once and retry.
 
 | Function          | What it does                                                                 | Tutorial section |
 | ----------------- | ---------------------------------------------------------------------------- | ---------------- |
-| `query_lm`        | One `litellm.completion(...)` call, returns `(content, reasoning)`. `query_lm` | [Querying the LM](https://minimal-agent.com/#querying-the-lm) |
+| `query_lm`        | One `litellm.completion(...)` call; returns `(content, reasoning)`, reasoning is `""` when the server sends none | [Querying the LM](https://minimal-agent.com/#querying-the-lm) |
 | `parse_action`    | Regex-extracts the first ```` ```bash-action ```` block, `""` if missing    | [Parse the action](https://minimal-agent.com/#parse-the-action) |
 | `execute_action`  | Runs the command inside the run dir, merges stderr into stdout, 30 s timeout | [Execute the action](https://minimal-agent.com/#execute-the-action) |
 | `make_run_dir`    | Creates `runs/<timestamp>/`, `-2`/`-3` suffix on collisions                | — |

@@ -1,8 +1,10 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import warnings
 from datetime import datetime
 
@@ -15,7 +17,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
 
 DEFAULT_MODEL = "openai/gpt-4o-mini"
 DEFAULT_TIMEOUT = 30
-RUNS_BASE = "runs"
+RUNS_BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs")
 
 SYSTEM_PROMPT = (
     "You are a helpful assistant. When you want to run a command, "
@@ -75,12 +77,15 @@ def build_messages(task: str) -> list[dict[str, str]]:
 def make_run_dir(base: str = RUNS_BASE, now: datetime | None = None) -> tuple[str, str]:
     """Create runs/<timestamp>/ (with -2, -3 on collision), return (run_dir, log_path)."""
     stamp = (now or datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
-    run_dir = os.path.join(base, stamp)
     n = 2
-    while os.path.exists(run_dir):
-        run_dir = os.path.join(base, f"{stamp}-{n}")
-        n += 1
-    os.makedirs(run_dir, exist_ok=True)
+    run_dir = os.path.join(base, stamp)
+    while True:
+        try:
+            os.makedirs(run_dir)
+            break
+        except FileExistsError:
+            run_dir = os.path.join(base, f"{stamp}-{n}")
+            n += 1
     return run_dir, os.path.join(run_dir, "run.log")
 
 
@@ -103,14 +108,34 @@ class TeeLogger:
         self.file.close()
 
 
-def main() -> None:
+def save_messages(messages: list[dict[str, str]], path: str) -> None:
+    """Write messages atomically, ignoring Ctrl+C so the file is never left half-written."""
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        directory = os.path.dirname(path) or "."
+        fd, tmp_path = tempfile.mkstemp(dir=directory, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(messages, f, indent=2, ensure_ascii=False, default=str)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def main(base: str = RUNS_BASE) -> None:
     task = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else input("Task: ")
     if not task.strip():
         print("No task given.")
         return
 
     model = os.environ.get("MODEL", DEFAULT_MODEL)
-    run_dir, log_path = make_run_dir()
+    run_dir, log_path = make_run_dir(base)
     messages = build_messages(task)
     tee = TeeLogger(log_path)
 
@@ -147,11 +172,11 @@ def main() -> None:
             tee.logln(f"[output]\n{output or '(No output)'}")
             messages.append({"role": "user", "content": output or "(No output)"})
     except KeyboardInterrupt:
-        tee.logln("\n[interrupted] writing messages.json...")
+        tee.logln("\n[interrupted]")
     finally:
-        with open(os.path.join(run_dir, "messages.json"), "w", encoding="utf-8") as f:
-            json.dump(messages, f, indent=2, ensure_ascii=False)
-        tee.logln(f"Saved: {os.path.join(run_dir, 'messages.json')}")
+        messages_path = os.path.join(run_dir, "messages.json")
+        save_messages(messages, messages_path)
+        tee.logln(f"Saved: {messages_path}")
         tee.close()
 
 

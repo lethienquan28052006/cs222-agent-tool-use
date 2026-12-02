@@ -1,7 +1,20 @@
+import json
 import os
+import signal
+import sys
 from datetime import datetime
 
-from agent import parse_action, execute_action, build_messages, make_run_dir, TeeLogger
+import pytest
+
+import agent
+from agent import (
+    TeeLogger,
+    build_messages,
+    execute_action,
+    make_run_dir,
+    parse_action,
+    save_messages,
+)
 
 
 def test_make_run_dir_creates_parent_and_returns_paths(tmp_path):
@@ -72,3 +85,61 @@ def test_build_messages_has_system_then_user():
     assert [m["role"] for m in msgs] == ["system", "user"]
     assert msgs[1]["content"] == "list files"
     assert "bash-action" in msgs[0]["content"]
+
+
+def test_save_messages_survives_interrupt_during_write(tmp_path):
+    path = str(tmp_path / "messages.json")
+    original = signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    def interrupt_midway(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            real = json.dump
+
+            def fake_dump(*a, **k):
+                real({"partial": 1}, a[1])
+                interrupt_midway()
+
+            monkeypatch_target = json.dump
+            json.dump = fake_dump
+            try:
+                save_messages([{"role": "user", "content": "x"}], path)
+            finally:
+                json.dump = monkeypatch_target
+    finally:
+        signal.signal(signal.SIGINT, original)
+
+    assert not os.path.exists(path)
+    assert os.listdir(tmp_path) == []
+
+
+def test_main_saves_messages_json_on_exit(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(agent, "query_lm", lambda messages, model=None: ("```bash-action\nexit\n```", ""))
+    monkeypatch.setattr(sys, "argv", ["agent.py", "say hi"])
+
+    agent.main(base=str(tmp_path / "runs"))
+
+    runs = list((tmp_path / "runs").iterdir())
+    assert len(runs) == 1
+    saved = json.loads((runs[0] / "messages.json").read_text())
+    assert saved[-1]["content"] == "```bash-action\nexit\n```"
+    assert "[thinking]" not in (runs[0] / "run.log").read_text()
+
+
+def test_main_saves_messages_json_on_keyboard_interrupt(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def interrupt(messages, model=None):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(agent, "query_lm", interrupt)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "say hi"])
+
+    agent.main(base=str(tmp_path / "runs"))
+
+    runs = list((tmp_path / "runs").iterdir())
+    assert os.path.exists(runs[0] / "messages.json")
+    assert "[interrupted]" in (runs[0] / "run.log").read_text()
