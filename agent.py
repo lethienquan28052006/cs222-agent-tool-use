@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -29,9 +30,13 @@ MALFORMED_OUTPUT_MESSAGE = (
 )
 
 
-def query_lm(messages: list[dict[str, str]], model: str = DEFAULT_MODEL) -> str:
+def query_lm(messages: list[dict[str, str]], model: str = DEFAULT_MODEL) -> tuple[str, str]:
+    """Query the LM, return (content, reasoning). Reasoning is "" when the server has none."""
     response = completion(model=model, messages=messages)
-    return response.choices[0].message.content
+    message = response.choices[0].message
+    content = message.content or ""
+    reasoning = getattr(message, "reasoning_content", None) or ""
+    return content, reasoning
 
 
 def parse_action(lm_output: str) -> str:
@@ -105,28 +110,49 @@ def main() -> None:
         return
 
     model = os.environ.get("MODEL", DEFAULT_MODEL)
-    print(f"Model: {model}")
-
+    run_dir, log_path = make_run_dir()
     messages = build_messages(task)
-    while True:
-        lm_output = query_lm(messages, model=model)
-        print("\nLM output", lm_output)
-        messages.append({"role": "assistant", "content": lm_output})
+    tee = TeeLogger(log_path)
 
-        action = parse_action(lm_output)
-        print("Action", action)
+    try:
+        tee.logln(f"Model: {model}")
+        tee.logln(f"Run dir: {run_dir}")
+        tee.logln(f"Task: {task}")
+        tee.logln()
 
-        if not action:
-            messages.append({"role": "user", "content": MALFORMED_OUTPUT_MESSAGE})
-            continue
+        turn = 0
+        while True:
+            turn += 1
+            tee.logln(f"── Turn {turn} ──")
 
-        if action == "exit":
-            print("LM requested to quit - loop ended.")
-            break
+            content, reasoning = query_lm(messages, model=model)
+            if reasoning:
+                tee.logln(f"[thinking]\n{reasoning}")
+            tee.logln(f"[model]\n{content}")
+            messages.append({"role": "assistant", "content": content})
 
-        output = execute_action(action)
-        print("Output", output)
-        messages.append({"role": "user", "content": output or "(No output)"})
+            action = parse_action(content)
+            tee.logln(f"[action]\n{action or '(none)'}")
+
+            if not action:
+                tee.logln("[warn] no bash-action block, reminding the model")
+                messages.append({"role": "user", "content": MALFORMED_OUTPUT_MESSAGE})
+                continue
+
+            if action == "exit":
+                tee.logln("LM requested to quit - loop ended.")
+                break
+
+            output = execute_action(action, cwd=run_dir)
+            tee.logln(f"[output]\n{output or '(No output)'}")
+            messages.append({"role": "user", "content": output or "(No output)"})
+    except KeyboardInterrupt:
+        tee.logln("\n[interrupted] writing messages.json...")
+    finally:
+        with open(os.path.join(run_dir, "messages.json"), "w", encoding="utf-8") as f:
+            json.dump(messages, f, indent=2, ensure_ascii=False)
+        tee.logln(f"Saved: {os.path.join(run_dir, 'messages.json')}")
+        tee.close()
 
 
 if __name__ == "__main__":
